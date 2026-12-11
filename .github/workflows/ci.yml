@@ -1,0 +1,42 @@
+name: CI
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  # Starts the real docker-compose stack on GitHub's servers and calls the API.
+  # This proves the Dockerfile, docker-compose.yml, schema and seed all work together.
+  docker-compose-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env
+      - run: docker compose up -d --build
+      - name: Wait for the API to answer /health
+        run: |
+          for i in $(seq 1 30); do
+            curl -fs http://localhost:8000/health && exit 0
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+      - name: Create a transfer
+        run: |
+          curl -fs -X POST http://localhost:8000/transfers \
+            -H 'content-type: application/json' \
+            -d '{"customerId":1,"recipientId":1,"amount":100}'
+      - name: Show logs if something failed
+        if: failure()
+        run: docker compose logs
+      - run: docker compose down -v
+        if: always()
